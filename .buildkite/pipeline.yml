@@ -88,3 +88,34 @@ steps:
           - "corepack enable"
           - "pnpm dlx sherif@latest"
         plugins: *node
+
+      # Rank 2 — the committed OpenAPI spec must match the code.
+      - label: ":openapi: OpenAPI spec"
+        key: "openapi"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm db:generate"
+          - "pnpm check:openapi"
+        env:
+          SKIP_ENV_VALIDATION: "true"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rallly"
+        cache: *pnpm_cache
+        plugins: *node
+
+      # Rank 2 — production build of the web app.
+      - label: ":next: Production build"
+        key: "build"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm db:generate"
+          - "pnpm turbo build:test --filter=@rallly/web"
+        env:
+          SKIP_ENV_VALIDATION: "true"
+          DATABASE_URL: "postgresql://postgres:postgres@localhost:5432/rallly"
+          SECRET_PASSWORD: "0123456789abcdef0123456789abcdef"
+          NEXT_PUBLIC_BASE_URL: "http://localhost:3000"
+          SUPPORT_EMAIL: "support@example.com"
+        cache: *pnpm_cache
+        plugins: *node
