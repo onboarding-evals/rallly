@@ -15,13 +15,16 @@ steps:
       # Rank 1 — tests that need nothing but the code.
       - label: ":vitest: Unit tests"
         key: "unit-tests"
+        # Install and generate as root, then run the tests as the non-root
+        # `node` user: one translations test chmods a file to 0o444 and
+        # expects the write to be rejected, which only holds for a user that
+        # honours permission bits (root bypasses them).
         command:
           - "corepack enable"
           - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
           - "pnpm db:generate"
-          - "pnpm test:unit"
-        env:
-          CI: "true"
+          - "chown -R node:node /workdir"
+          - "runuser -u node -- bash -c 'cd /workdir && CI=true pnpm test:unit'"
         cache: &pnpm_cache
           paths:
             - ".pnpm-store"
