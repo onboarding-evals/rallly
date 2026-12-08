@@ -1,0 +1,87 @@
+# Buildkite CI for Rallly
+#
+# Each step is self-contained: it runs in a pinned node:24 container (the
+# version in .nvmrc / package.json engines) and activates the pinned pnpm
+# (package.json packageManager) via corepack, so the hosted agents need
+# nothing preinstalled. One language version (Node 24) and one OS (Linux
+# amd64) across the board. The pnpm store is cached between builds.
+
+agents:
+  queue: "linux-large"
+
+steps:
+  - group: ":buildkite: Checks"
+    steps:
+      # Rank 1 — tests that need nothing but the code.
+      - label: ":vitest: Unit tests"
+        key: "unit-tests"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm db:generate"
+          - "pnpm test:unit"
+        env:
+          CI: "true"
+        cache: &pnpm_cache
+          paths:
+            - ".pnpm-store"
+          name: "pnpm-store"
+        plugins: &node
+          - docker#v5.12.0:
+              image: "node:24-bookworm"
+              propagate-environment: true
+
+      # Rank 2 — type checking.
+      - label: ":typescript: Type check"
+        key: "type-check"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm db:generate"
+          - "pnpm type-check"
+        cache: *pnpm_cache
+        plugins: *node
+
+      # Rank 3 — lint & formatting.
+      - label: ":biome: Lint & format (biome)"
+        key: "biome"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm turbo check"
+        cache: *pnpm_cache
+        plugins: *node
+
+      - label: ":file_folder: Feature structure"
+        key: "structure"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm check:structure"
+        cache: *pnpm_cache
+        plugins: *node
+
+      - label: ":earth_africa: Locale files"
+        key: "locales"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm check:locales"
+        cache: *pnpm_cache
+        plugins: *node
+
+      - label: ":broom: User cascade relations"
+        key: "cascades"
+        command:
+          - "corepack enable"
+          - "pnpm install --frozen-lockfile --store-dir=.pnpm-store"
+          - "pnpm check:cascades"
+        cache: *pnpm_cache
+        plugins: *node
+
+      - label: ":mag: Sherif (workspace deps)"
+        key: "sherif"
+        command:
+          - "corepack enable"
+          - "pnpm dlx sherif@latest"
+        plugins: *node
