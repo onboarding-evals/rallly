@@ -22,7 +22,9 @@ steps:
   # --- Rank 1: tests that need nothing but the code ---------------------------
   - label: ":vitest: Unit tests"
     key: unit-tests
-    command: bash .buildkite/lib/setup.sh bash -c "pnpm db:generate && pnpm test:unit"
+    # Runs as a non-root user (see setup-nonroot.sh): a translations test
+    # asserts a write to a 0o444 file fails, which root would bypass.
+    command: bash .buildkite/lib/setup-nonroot.sh
     plugins: *node_container
     agents:
       queue: linux-medium
