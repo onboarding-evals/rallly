@@ -1,12 +1,14 @@
 # Buildkite CI for Rallly.
 #
 # Mirrors the checks in .github/workflows/ci.yml that a pull request benefits
-# from. Every step runs inside the repo-pinned toolchain (Node 24 via the
-# node:24-bookworm image, pnpm 12.14.0 via corepack) so it does not depend on
-# whatever the hosted agent image happens to ship. The pnpm store is cached in
-# a per-step hosted cache volume.
+# from. The node-based steps run inside the repo-pinned toolchain (Node 24 via
+# the node:24-bookworm image, pnpm 12.14.0 via corepack) so they do not depend
+# on whatever the hosted agent image happens to ship. The docker steps (image
+# build, smoke, integration services) run on the agent host, which has docker.
 #
-# Ranks 1-3 (tests that need only code, build + type check, lint/format).
+# Dependency caching was tried with a hosted cache volume on .pnpm-store but the
+# docker-plugin bind-mount of the checkout did not expose the volume to the
+# container (the store restored empty: "reused 0"), so it was removed.
 
 env:
   COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
@@ -29,10 +31,6 @@ steps:
     agents:
       queue: linux-medium
     timeout_in_minutes: 30
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-unit
 
   # --- Rank 2: build + type check --------------------------------------------
   - label: ":typescript: Type check"
@@ -42,10 +40,6 @@ steps:
     agents:
       queue: linux-medium
     timeout_in_minutes: 30
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-typecheck
 
   - label: ":next: Build (build:test)"
     key: build
@@ -58,10 +52,6 @@ steps:
       SKIP_ENV_VALIDATION: "1"
       DATABASE_URL: "postgresql://user:pass@localhost:5432/rallly"
       DIRECT_DATABASE_URL: "postgresql://user:pass@localhost:5432/rallly"
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-build
 
   - label: ":memo: OpenAPI spec is in sync"
     key: openapi
@@ -70,10 +60,6 @@ steps:
     agents:
       queue: linux-medium
     timeout_in_minutes: 25
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-openapi
 
   # --- Rank 3: lint / formatting ---------------------------------------------
   - label: ":biome: Biome check"
@@ -83,10 +69,6 @@ steps:
     agents:
       queue: linux-small
     timeout_in_minutes: 20
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-biome
 
   - label: ":file_folder: Feature structure"
     key: structure
@@ -95,10 +77,6 @@ steps:
     agents:
       queue: linux-small
     timeout_in_minutes: 20
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-structure
 
   - label: ":earth_africa: Locale files"
     key: locales
@@ -107,10 +85,6 @@ steps:
     agents:
       queue: linux-small
     timeout_in_minutes: 20
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-locales
 
   - label: ":recycle: User cascade relations"
     key: cascades
@@ -119,10 +93,6 @@ steps:
     agents:
       queue: linux-small
     timeout_in_minutes: 20
-    cache:
-      paths:
-        - .pnpm-store
-      name: rallly-pnpm-cascades
 
   - label: ":sheriff: Sherif (package consistency)"
     key: sherif
@@ -131,3 +101,27 @@ steps:
     agents:
       queue: linux-small
     timeout_in_minutes: 15
+
+  # --- Rank 4/5: integration suite (needs postgres + mailpit + a browser) -----
+  - label: ":playwright: Integration tests"
+    key: integration
+    command: bash .buildkite/lib/integration.sh
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 60
+
+  # --- Rank 5/7: production image boots and serves (no push) ------------------
+  - label: ":docker: Docker smoke test"
+    key: smoke
+    command: bash .buildkite/lib/smoke.sh
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 40
+
+  # --- Rank 7: build the self-hosted container image (no push) ---------------
+  - label: ":docker: Docker image build"
+    key: docker-build
+    command: docker build -f apps/web/Dockerfile --build-arg SELF_HOSTED=true --build-arg APP_VERSION=ci -t rallly-web:ci .
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 40
