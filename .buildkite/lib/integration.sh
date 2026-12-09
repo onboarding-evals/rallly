@@ -10,7 +10,15 @@
 # image and the suite only defines a chromium project).
 set -euo pipefail
 
-NET="rallly-it-${BUILDKITE_BUILD_ID:-local}"
+# Mirror the GitHub workflow: run the suite in shards, each with its own
+# database and mailbox, because the suite's single-tenant assumptions only hold
+# within a shard. Buildkite sets these for a step with `parallelism:`.
+PJ="${BUILDKITE_PARALLEL_JOB:-0}"
+PJT="${BUILDKITE_PARALLEL_JOB_COUNT:-1}"
+SHARD="$((PJ + 1))/${PJT}"
+echo "--- Running integration shard ${SHARD}"
+
+NET="rallly-it-${BUILDKITE_BUILD_ID:-local}-${PJ}"
 PG="${NET}-pg"
 MAILPIT="${NET}-mailpit"
 
@@ -49,6 +57,7 @@ docker run --rm --network "$NET" \
   -e SMTP_HOST="$MAILPIT" \
   -e SMTP_PORT=1025 \
   -e MAILPIT_API_URL="http://${MAILPIT}:8025/api" \
+  -e SHARD="$SHARD" \
   node:24-bookworm \
   bash -euo pipefail -c '
     corepack enable
@@ -58,5 +67,5 @@ docker run --rm --network "$NET" \
     pnpm turbo build:test --filter=@rallly/web
     pnpm db:deploy
     pnpm --filter @rallly/web exec playwright install --with-deps chromium
-    pnpm --filter @rallly/web test:integration
+    pnpm --filter @rallly/web test:integration --shard="$SHARD"
   '

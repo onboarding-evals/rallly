@@ -103,12 +103,16 @@ steps:
     timeout_in_minutes: 15
 
   # --- Rank 4/5: integration suite (needs postgres + mailpit + a browser) -----
-  - label: ":playwright: Integration tests"
+  - label: ":playwright: Integration tests %n"
     key: integration
+    # Sharded with a database per shard, like the GitHub workflow: the suite's
+    # single-tenant assumptions only hold within a shard. BUILDKITE_PARALLEL_JOB
+    # selects the shard in integration.sh.
     command: bash .buildkite/lib/integration.sh
+    parallelism: 6
     agents:
-      queue: linux-large
-    timeout_in_minutes: 60
+      queue: linux-medium
+    timeout_in_minutes: 40
 
   # --- Rank 5/7: production image boots and serves (no push) ------------------
   - label: ":docker: Docker smoke test"
