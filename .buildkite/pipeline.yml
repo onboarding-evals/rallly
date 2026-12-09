@@ -1,0 +1,131 @@
+# Buildkite CI for Rallly.
+#
+# Mirrors the checks in .github/workflows/ci.yml that a pull request benefits
+# from. The node-based steps run inside the repo-pinned toolchain (Node 24 via
+# the node:24-bookworm image, pnpm 12.14.0 via corepack) so they do not depend
+# on whatever the hosted agent image happens to ship. The docker steps (image
+# build, smoke, integration services) run on the agent host, which has docker.
+#
+# Dependency caching was tried with a hosted cache volume on .pnpm-store but the
+# docker-plugin bind-mount of the checkout did not expose the volume to the
+# container (the store restored empty: "reused 0"), so it was removed.
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+
+common:
+  plugins: &node_container
+    - docker#v5.14.0:
+        image: "node:24-bookworm"
+        propagate-environment: true
+        workdir: /workdir
+
+steps:
+  # --- Rank 1: tests that need nothing but the code ---------------------------
+  - label: ":vitest: Unit tests"
+    key: unit-tests
+    # Runs as a non-root user (see setup-nonroot.sh): a translations test
+    # asserts a write to a 0o444 file fails, which root would bypass.
+    command: bash .buildkite/lib/setup-nonroot.sh
+    plugins: *node_container
+    agents:
+      queue: linux-medium
+    timeout_in_minutes: 30
+
+  # --- Rank 2: build + type check --------------------------------------------
+  - label: ":typescript: Type check"
+    key: type-check
+    command: bash .buildkite/lib/setup.sh bash -c "pnpm db:generate && pnpm type-check"
+    plugins: *node_container
+    agents:
+      queue: linux-medium
+    timeout_in_minutes: 30
+
+  - label: ":next: Build (build:test)"
+    key: build
+    command: bash .buildkite/lib/setup.sh bash -c "pnpm db:generate && pnpm turbo build:test --filter=@rallly/web"
+    plugins: *node_container
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 40
+    env:
+      SKIP_ENV_VALIDATION: "1"
+      DATABASE_URL: "postgresql://user:pass@localhost:5432/rallly"
+      DIRECT_DATABASE_URL: "postgresql://user:pass@localhost:5432/rallly"
+
+  - label: ":memo: OpenAPI spec is in sync"
+    key: openapi
+    command: bash .buildkite/lib/setup.sh bash -c "pnpm db:generate && pnpm --filter @rallly/web openapi:generate && git diff --exit-code -- apps/docs/api-reference/openapi.json"
+    plugins: *node_container
+    agents:
+      queue: linux-medium
+    timeout_in_minutes: 25
+
+  # --- Rank 3: lint / formatting ---------------------------------------------
+  - label: ":biome: Biome check"
+    key: biome
+    command: bash .buildkite/lib/setup.sh pnpm check
+    plugins: *node_container
+    agents:
+      queue: linux-small
+    timeout_in_minutes: 20
+
+  - label: ":file_folder: Feature structure"
+    key: structure
+    command: bash .buildkite/lib/setup.sh pnpm check:structure
+    plugins: *node_container
+    agents:
+      queue: linux-small
+    timeout_in_minutes: 20
+
+  - label: ":earth_africa: Locale files"
+    key: locales
+    command: bash .buildkite/lib/setup.sh pnpm check:locales
+    plugins: *node_container
+    agents:
+      queue: linux-small
+    timeout_in_minutes: 20
+
+  - label: ":recycle: User cascade relations"
+    key: cascades
+    command: bash .buildkite/lib/setup.sh pnpm check:cascades
+    plugins: *node_container
+    agents:
+      queue: linux-small
+    timeout_in_minutes: 20
+
+  - label: ":sheriff: Sherif (package consistency)"
+    key: sherif
+    command: corepack enable && corepack prepare pnpm@12.14.0 --activate && pnpm dlx sherif@latest
+    plugins: *node_container
+    agents:
+      queue: linux-small
+    timeout_in_minutes: 15
+
+  # --- Rank 4/5: integration suite (needs postgres + mailpit + a browser) -----
+  - label: ":playwright: Integration tests %n"
+    key: integration
+    # Sharded with a database per shard, like the GitHub workflow: the suite's
+    # single-tenant assumptions only hold within a shard. BUILDKITE_PARALLEL_JOB
+    # selects the shard in integration.sh.
+    command: bash .buildkite/lib/integration.sh
+    parallelism: 6
+    agents:
+      queue: linux-medium
+    timeout_in_minutes: 40
+
+  # --- Rank 5/7: production image boots and serves (no push) ------------------
+  - label: ":docker: Docker smoke test"
+    key: smoke
+    command: bash .buildkite/lib/smoke.sh
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 40
+
+  # --- Rank 7: build the self-hosted container image (no push) ---------------
+  - label: ":docker: Docker image build"
+    key: docker-build
+    command: docker build -f apps/web/Dockerfile --build-arg SELF_HOSTED=true --build-arg APP_VERSION=ci -t rallly-web:ci .
+    agents:
+      queue: linux-large
+    timeout_in_minutes: 40
